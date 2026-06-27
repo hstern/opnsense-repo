@@ -49,6 +49,7 @@ jobs:
         with:
           release: '14.2'
           usesh: true
+          envs: 'ABI'
           run: |
             set -e
             # OPNsense's repo doesn't carry these; mirror FreeBSD's build (ABI-compatible).
