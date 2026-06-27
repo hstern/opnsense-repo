@@ -1,0 +1,74 @@
+# .github/workflows/publish.yml — lives in the AGGREGATOR repo (hstern/opnsense-repo).
+# Triggered INSTANTLY by a repository_dispatch from a plugin repo on release
+# (plus manual). Pulls the latest .pkg from each plugin's Releases, mirrors the
+# binary deps that OPNsense's own repo doesn't carry (nebula), builds ONE signed
+# pkg catalog, and deploys it to GitHub Pages.
+
+name: publish
+on:
+  repository_dispatch:
+    types: [plugin-released]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  ABI: 'FreeBSD:14:amd64'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect latest plugin packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p "site/${ABI}"
+          # PLUGIN_REPOS repo variable, e.g. "hstern/os-nebula hstern/os-omada"
+          for repo in ${{ vars.PLUGIN_REPOS }}; do
+            gh release download --repo "$repo" --pattern '*.pkg' --dir "site/${ABI}" --clobber \
+              || echo "no release yet for $repo"
+          done
+          ls -l "site/${ABI}"
+
+      - name: Mirror binary deps + build/sign catalog (FreeBSD VM)
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: '14.2'
+          usesh: true
+          run: |
+            set -e
+            # OPNsense's repo doesn't carry these; mirror FreeBSD's build (ABI-compatible).
+            for dep in nebula; do
+              pkg fetch -y -o /tmp/fb "$dep"
+              find /tmp/fb -name "${dep}-*.pkg" -exec cp {} "site/${ABI}/" \;
+            done
+            printf '%s' "${{ secrets.REPO_SIGNING_KEY }}" > /tmp/repo.key
+            chmod 600 /tmp/repo.key
+            pkg repo "site/${ABI}" /tmp/repo.key
+            rm -f /tmp/repo.key
+
+      - name: Stage install conf + public key
+        run: |
+          cp repo.conf site/repo.conf
+          cp repo.pub  site/repo.pub
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
