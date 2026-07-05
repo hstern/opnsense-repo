@@ -17,7 +17,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false   # let Pages deploys finish (GitHub-recommended)
 
 env:
   ABI: 'FreeBSD:14:amd64'
